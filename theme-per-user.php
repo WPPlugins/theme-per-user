@@ -2,20 +2,29 @@
 /**
  * Plugin Name: Theme per user
  * Description: Load one Theme for a specific user. You must set the theme from `User Profile` then logout and login again in order to take effect.
- * Version:     1.0
- * Author:      PressLabs
- * Author URI:  http://www.presslabs.com/
+ * Version:     1.0.1
+ * Author:      Presslabs
+ * Author URI:  https://www.presslabs.com/
  * License:     GPLv3
  */
 
 define('THEME_PER_USER_OPTION', 'theme_per_user');
 
 //------------------------------------------------------------------------------
-function theme_per_user_custom_theme( $template = '' ) {
+function theme_per_user_custom_theme_template( $template = '' ) {
   if ( isset( $_COOKIE[ THEME_PER_USER_OPTION ] ) ) {
-    $template = $_COOKIE[ THEME_PER_USER_OPTION ];
+    $template_data = unserialize( base64_decode( urldecode( $_COOKIE[ THEME_PER_USER_OPTION ] ) ) );
+    $template = $template_data['template'];
   }
   return $template;
+}
+
+function theme_per_user_custom_theme_style( $stylesheet = '' ) {
+  if ( isset( $_COOKIE[ THEME_PER_USER_OPTION ] ) ) {
+    $stylesheet_data = unserialize( base64_decode( urldecode( $_COOKIE[ THEME_PER_USER_OPTION ] ) ) );
+    $stylesheet = $stylesheet_data['stylesheet'];
+  }
+  return $stylesheet;
 }
 
 //------------------------------------------------------------------------------
@@ -23,12 +32,13 @@ function theme_per_user_custom_theme( $template = '' ) {
 // Set the new theme
 //
 function theme_per_user_change_theme() {
-  add_filter('template', 'theme_per_user_custom_theme');
-  add_filter('stylesheet', 'theme_per_user_custom_theme');
-  add_filter('option_current_theme', 'theme_per_user_custom_theme');
-  add_filter('option_template', 'theme_per_user_custom_theme');
-  add_filter('option_stylesheet', 'theme_per_user_custom_theme');
+  add_filter('template', 'theme_per_user_custom_theme_template');
+  add_filter('stylesheet', 'theme_per_user_custom_theme_style');
+  add_filter('option_current_theme', 'theme_per_user_custom_theme_template');
+  add_filter('option_template', 'theme_per_user_custom_theme_style');
+  add_filter('option_stylesheet', 'theme_per_user_custom_theme_template');
 }
+
 add_action('plugins_loaded', 'theme_per_user_change_theme');
 
 //------------------------------------------------------------------------------
@@ -50,10 +60,14 @@ add_action('set_auth_cookie', 'theme_per_user_set_cookie', 10, 5);
 // This will show below the color scheme and above username field
 //
 function theme_per_user_extra_profile_fields( $user ) {
-  $user_theme = esc_attr( get_user_meta( $user->ID, THEME_PER_USER_OPTION, true ) ); // $user contains WP_User object
+  $user_theme_data = unserialize( base64_decode( urldecode( get_user_meta( $user->ID, THEME_PER_USER_OPTION, true ) ) ) );
+  $user_theme = $user_theme_data['stylesheet'];
+  $user_theme_name = $user_theme_data['name'];
+
   if ( '' == $user_theme ) {
     $current_theme = wp_get_theme(); // get the current theme
-    $user_theme = $current_theme->Template;
+    $user_theme_stylesheet = $current_theme->get_stylesheet();
+    $user_theme_name = $current_theme->Name;
   }
 ?>
   <h3>Theme per user</h3>
@@ -66,9 +80,10 @@ function theme_per_user_extra_profile_fields( $user ) {
       <select id="<?php print THEME_PER_USER_OPTION; ?>" name="<?php print THEME_PER_USER_OPTION; ?>">
         <option value="-1">Default theme</option>
         <?php foreach ( $all_themes as $theme ) : ?>
-        <?php $selected = ''; if ( $theme->Template == $user_theme ) $selected = ' selected="selected"'; ?>
-        <option <?php print $selected; ?>value="<?php print $theme->Template; ?>"><?php print $theme->Name 
-          . " (" . $theme->Template . ")"; ?></option>
+        <?php $selected = ''; if ( $theme->get_stylesheet() == $user_theme and $theme->Name == $user_theme_name ) { $selected = ' selected="selected"'; } ?>
+        <option <?php print $selected; ?> value="<?php echo urlencode( base64_encode( 
+            serialize( array('template' => $theme->Template , 'stylesheet' => $theme->get_stylesheet(), 'name' => $theme->Name ) ) 
+        ))?>"><?php print $theme->Name . ' (' . $theme->Template . ')'; ?></option>
         <?php endforeach; ?>
       </select>
       <span class="description">Select the theme you want to be associated with your user.</span>
@@ -88,8 +103,11 @@ function theme_per_user_save_extra_profile_fields( $user_id ) {
   if ( ! current_user_can( 'edit_user', $user_id ) ) return false;
 
   $current_theme = wp_get_theme(); // get the current theme
-  $current_theme = $current_theme->Template;
-  if ( $_POST[ THEME_PER_USER_OPTION ] != $current_theme )
+  $current_theme = $current_theme->get_stylesheet();
+  $post_value = $_POST[ THEME_PER_USER_OPTION ];
+  $set_theme_data =  unserialize( base64_decode( urldecode( $post_value ) ) );
+  $set_theme = $set_theme_data['stylesheet'];
+  if ($set_theme  != $current_theme )
     update_user_meta( $user_id, THEME_PER_USER_OPTION, $_POST[ THEME_PER_USER_OPTION ] );
 
   if ( -1 == $_POST[ THEME_PER_USER_OPTION ] )
@@ -104,12 +122,19 @@ add_action('edit_user_profile_update', 'theme_per_user_save_extra_profile_fields
 //
 function theme_per_user_theme_activation_function() {
   $user_id = get_current_user_id();
-  $user_theme = esc_attr( get_user_meta( $user_id, THEME_PER_USER_OPTION, true ) );
+  $user_theme_data = unserialize( base64_decode( urldecode( get_user_meta( $user_id, THEME_PER_USER_OPTION, true ) ) ) );
+  $user_theme = $user_theme_data['template'];
 
   if ( '' == $user_theme ) {
-    $wp_theme = wp_get_theme(); // get the current theme
-    $user_theme = $wp_theme->Template;
-    update_user_meta( $user_id, THEME_PER_USER_OPTION, $user_theme );
+    $theme = wp_get_theme(); // get the current theme
+    $value = urlencode( base64_encode( serialize( array('template' => $theme->Template , 'stylesheet' => $theme->get_stylesheet(), 'name' => $theme->Name)))); 
+    update_user_meta( $user_id, THEME_PER_USER_OPTION, $value );
   }
 }
 add_action('after_switch_theme', 'theme_per_user_theme_activation_function');
+
+/* Cookie content serialized and encoded:
+ *    array(  'template' => $theme->Template,
+ *            'stylesheet' => $theme->get_stylesheet()
+ *            )
+ */
